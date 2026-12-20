@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=OmaPref
+Comment=Desktop settings for Omarchy
+Name[ja]=OmaPref
+Comment[ja]=Omarchy のデスクトップ設定
+Name[da]=OmaPref
+Comment[da]=Skrivebordsindstillinger til Omarchy
+Exec=omapref
+Icon=omapref
+Terminal=false
+Categories=Settings;
+StartupWMClass=omapref

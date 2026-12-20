@@ -1,0 +1,23 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="AppearancePage.qml">AppearancePage.qml</file>
+        <file alias="DisplayPage.qml">DisplayPage.qml</file>
+        <file alias="InputPage.qml">InputPage.qml</file>
+        <file alias="IdlePage.qml">IdlePage.qml</file>
+        <file alias="AppsPage.qml">AppsPage.qml</file>
+        <file alias="SystemPage.qml">SystemPage.qml</file>
+        <file alias="PowerPage.qml">PowerPage.qml</file>
+        <file alias="SettingLine.qml">SettingLine.qml</file>
+        <file alias="PrefButton.qml">PrefButton.qml</file>
+        <file alias="PrefPage.qml">PrefPage.qml</file>
+        <file alias="ChoiceBox.qml">ChoiceBox.qml</file>
+        <file alias="SwitchBox.qml">SwitchBox.qml</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/ja.json">i18n/ja.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="displayoff/manifest.json">displayoff/manifest.json</file>
+        <file alias="displayoff/Service.qml">displayoff/Service.qml</file>
+        <file alias="skill.md">skill.md</file>
+    </qresource>
+</RCC>

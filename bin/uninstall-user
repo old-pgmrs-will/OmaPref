@@ -1,0 +1,193 @@
+#!/bin/sh
+# Remove only the OmaPref files this user install recorded.
+# A changed file, a symlink, or a path outside that set is left in place.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck disable=SC1091
+. "$ROOT/bin/user-layout.sh"
+user_layout_init
+
+if [ ! -e "$MANIFEST" ] && [ ! -L "$MANIFEST" ]; then
+    leftover=0
+    for dest in "$DEST_BIN" "$DEST_DESKTOP" "$DEST_ICON" "$DEST_LICENSE"; do
+        if [ -e "$dest" ] || [ -L "$dest" ]; then
+            leftover=1
+            echo "Left in place without an install record: $dest" >&2
+        fi
+    done
+    if [ "$leftover" -eq 0 ]; then
+        echo "OmaPref is not installed for this user."
+        exit 0
+    fi
+    exit 2
+fi
+
+if [ -L "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
+    echo "Refusing to read an install record that is not a regular file." >&2
+    exit 1
+fi
+
+work=$(mktemp)
+kept=$(mktemp)
+remove=$(mktemp)
+manifest_tmp=
+cleanup() {
+    if [ -n "$manifest_tmp" ]; then
+        rm -f "$work" "$kept" "$remove" "$manifest_tmp"
+    else
+        rm -f "$work" "$kept" "$remove"
+    fi
+}
+trap cleanup EXIT
+
+version_ok=0
+seen_bin=0
+seen_desktop=0
+seen_icon=0
+seen_license=0
+
+while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+        '' | '#'*) continue ;;
+        'omapref-install 1')
+            version_ok=1
+            continue
+            ;;
+        omapref-install\ *)
+            echo "This uninstaller does not understand the install record." >&2
+            exit 1
+            ;;
+    esac
+
+    if user_layout_split_record "$line"; then
+        :
+    else
+        status=$?
+        if [ "$status" -eq 2 ]; then
+            echo "The install record has a bad checksum." >&2
+        else
+            echo "The install record has an unreadable line." >&2
+        fi
+        exit 1
+    fi
+
+    if ! user_layout_allowed "$RECORD_PATH"; then
+        echo "Refusing an install record that names $RECORD_PATH" >&2
+        exit 1
+    fi
+    case $RECORD_PATH in
+        "$DEST_BIN") seen_bin=$((seen_bin + 1)) ;;
+        "$DEST_DESKTOP") seen_desktop=$((seen_desktop + 1)) ;;
+        "$DEST_ICON") seen_icon=$((seen_icon + 1)) ;;
+        "$DEST_LICENSE") seen_license=$((seen_license + 1)) ;;
+    esac
+    if [ "$seen_bin" -gt 1 ] || [ "$seen_desktop" -gt 1 ] || [ "$seen_icon" -gt 1 ] || [ "$seen_license" -gt 1 ]; then
+        echo "The install record repeats a file." >&2
+        exit 1
+    fi
+    if [ -d "$RECORD_PATH" ] && [ ! -L "$RECORD_PATH" ]; then
+        echo "Refusing to remove the directory $RECORD_PATH" >&2
+        exit 1
+    fi
+    user_layout_refuse_symlink_ancestors "$RECORD_PATH" "$LOGICAL_HOME"
+    printf '%s  %s\n' "$RECORD_HASH" "$RECORD_PATH" >>"$work"
+done <"$MANIFEST"
+
+if [ "$version_ok" -ne 1 ] || [ ! -s "$work" ]; then
+    echo "The install record is empty or has no version." >&2
+    exit 1
+fi
+
+skipped=0
+while IFS= read -r line; do
+    if user_layout_split_record "$line"; then
+        :
+    else
+        echo "The install record has an unreadable line." >&2
+        exit 1
+    fi
+    if [ -L "$RECORD_PATH" ]; then
+        echo "Left the symlink in place: $RECORD_PATH" >&2
+        skipped=1
+        printf '%s  %s\n' "$RECORD_HASH" "$RECORD_PATH" >>"$kept"
+        continue
+    fi
+    if [ ! -e "$RECORD_PATH" ]; then
+        echo "Already absent: $RECORD_PATH"
+        continue
+    fi
+    if [ ! -f "$RECORD_PATH" ]; then
+        echo "Refusing to remove $RECORD_PATH" >&2
+        exit 1
+    fi
+    user_layout_refuse_symlink_ancestors "$RECORD_PATH" "$LOGICAL_HOME"
+    actual=$(user_layout_sha256 "$RECORD_PATH") || exit 1
+    if [ "$actual" != "$RECORD_HASH" ]; then
+        echo "Left a changed file in place: $RECORD_PATH" >&2
+        skipped=1
+        printf '%s  %s\n' "$RECORD_HASH" "$RECORD_PATH" >>"$kept"
+        continue
+    fi
+    printf '%s  %s\n' "$RECORD_HASH" "$RECORD_PATH" >>"$remove"
+done <"$work"
+
+if [ -s "$remove" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        if user_layout_split_record "$line"; then
+            :
+        else
+            echo "The install record has an unreadable line." >&2
+            exit 1
+        fi
+        if [ -L "$RECORD_PATH" ]; then
+            echo "Left the symlink in place: $RECORD_PATH" >&2
+            skipped=1
+            printf '%s  %s\n' "$RECORD_HASH" "$RECORD_PATH" >>"$kept"
+            continue
+        fi
+        if [ ! -e "$RECORD_PATH" ]; then
+            echo "Already absent: $RECORD_PATH"
+            continue
+        fi
+        if [ ! -f "$RECORD_PATH" ]; then
+            echo "Refusing to remove $RECORD_PATH" >&2
+            exit 1
+        fi
+        user_layout_refuse_symlink_ancestors "$RECORD_PATH" "$LOGICAL_HOME"
+        actual=$(user_layout_sha256 "$RECORD_PATH") || exit 1
+        if [ "$actual" != "$RECORD_HASH" ]; then
+            echo "Left a changed file in place: $RECORD_PATH" >&2
+            skipped=1
+            printf '%s  %s\n' "$RECORD_HASH" "$RECORD_PATH" >>"$kept"
+            continue
+        fi
+        rm -f -- "$RECORD_PATH"
+        echo "Removed $RECORD_PATH"
+    done <"$remove"
+fi
+
+if [ "$skipped" -eq 0 ]; then
+    rm -f -- "$MANIFEST"
+    rmdir "$(dirname "$MANIFEST")" 2>/dev/null || true
+    rmdir "$(dirname "$DEST_LICENSE")" 2>/dev/null || true
+    rmdir "$(dirname "$(dirname "$DEST_LICENSE")")" 2>/dev/null || true
+else
+    manifest_dir=$(dirname "$MANIFEST")
+    manifest_tmp=$(mktemp "$manifest_dir/.install.manifest.XXXXXX")
+    {
+        printf '%s\n' 'omapref-install 1'
+        cat "$kept"
+    } >"$manifest_tmp"
+    mv -f "$manifest_tmp" "$MANIFEST"
+    manifest_tmp=
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$DATA_HOME/applications"
+fi
+
+if [ "$skipped" -ne 0 ]; then
+    exit 2
+fi
+echo "Uninstalled OmaPref for this user."

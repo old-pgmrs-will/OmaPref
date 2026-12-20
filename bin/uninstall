@@ -1,0 +1,10 @@
+#!/bin/sh
+# Remove the system package that bin/install built. Other packages are left alone.
+set -eu
+
+if ! pacman -Qq omapref >/dev/null 2>&1; then
+    echo "The omapref package is not installed."
+    exit 0
+fi
+
+exec sudo pacman -R omapref "$@"

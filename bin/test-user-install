@@ -1,0 +1,370 @@
+#!/bin/sh
+# Install and uninstall OmaPref in a temporary home. The real home is not touched.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+real_home=$HOME
+real_data=${XDG_DATA_HOME:-$HOME/.local/share}
+real_state=${XDG_STATE_HOME:-$HOME/.local/state}
+snapshot=$(
+    {
+        if [ -e "$real_home/.local/bin/omapref" ] || [ -L "$real_home/.local/bin/omapref" ]; then
+            printf 'bin\n'
+        fi
+        if [ -e "$real_data/applications/omapref.desktop" ] || [ -L "$real_data/applications/omapref.desktop" ]; then
+            printf 'desktop\n'
+        fi
+        if [ -e "$real_state/omapref/install.manifest" ] || [ -L "$real_state/omapref/install.manifest" ]; then
+            printf 'manifest\n'
+        fi
+    } | sort
+)
+
+base=$(mktemp -d /tmp/omapref-user-install.XXXXXX)
+ok=0
+cleanup() {
+    if [ "$ok" -eq 1 ]; then
+        rm -rf "$base"
+    else
+        echo "Left the temporary home at $base" >&2
+    fi
+}
+trap cleanup EXIT
+
+home=$base/home
+install=$ROOT/bin/install-user
+uninstall=$ROOT/bin/uninstall-user
+
+fail() {
+    echo "FAIL: $*" >&2
+    echo '--- stdout ---' >&2
+    cat "$base/out" >&2 || true
+    echo '--- stderr ---' >&2
+    cat "$base/err" >&2 || true
+    exit 1
+}
+
+expect_code() {
+    want=$1
+    shift
+    set +e
+    "$@" >"$base/out" 2>"$base/err"
+    got=$?
+    set -e
+    if [ "$got" -ne "$want" ]; then
+        fail "$* exited $got, wanted $want"
+    fi
+}
+
+run_in() {
+    home_dir=$1
+    shift
+    (
+        HOME=$home_dir
+        export HOME
+        export XDG_DATA_HOME=$HOME/.local/share
+        export XDG_STATE_HOME=$HOME/.local/state
+        export XDG_CONFIG_HOME=$HOME/.config
+        export XDG_CACHE_HOME=$HOME/.cache
+        "$@"
+    )
+}
+
+fresh_home() {
+    case $home in
+        /tmp/omapref-user-install.*) ;;
+        *) fail "refusing to reset $home" ;;
+    esac
+    rm -rf "$home"
+    mkdir -p "$home"
+}
+
+assert_real_unchanged() {
+    now=$(
+        {
+            if [ -e "$real_home/.local/bin/omapref" ] || [ -L "$real_home/.local/bin/omapref" ]; then
+                printf 'bin\n'
+            fi
+            if [ -e "$real_data/applications/omapref.desktop" ] || [ -L "$real_data/applications/omapref.desktop" ]; then
+                printf 'desktop\n'
+            fi
+            if [ -e "$real_state/omapref/install.manifest" ] || [ -L "$real_state/omapref/install.manifest" ]; then
+                printf 'manifest\n'
+            fi
+        } | sort
+    )
+    if [ "$now" != "$snapshot" ]; then
+        fail "real home changed from [$snapshot] to [$now]"
+    fi
+}
+
+manifest_paths_are() {
+    manifest=$1
+    shift
+    awk -v expected="$*" '
+        NR == 1 {
+            if ($0 != "omapref-install 1") {
+                print "bad header"
+                exit 1
+            }
+            next
+        }
+        {
+            space = index($0, "  ")
+            if (space < 65) {
+                print "bad record"
+                exit 1
+            }
+            hash = substr($0, 1, space - 1)
+            path = substr($0, space + 2)
+            if (length(hash) != 64) {
+                print "bad hash"
+                exit 1
+            }
+            seen = seen " " path
+        }
+        END {
+            if (seen != " " expected) {
+                print "paths [" substr(seen, 2) "] wanted [" expected "]"
+                exit 1
+            }
+        }
+    ' "$manifest"
+}
+
+echo "case: path outside the home"
+fresh_home
+expect_code 1 sh -c '
+HOME=$1
+export HOME
+export XDG_DATA_HOME=$2
+export XDG_STATE_HOME=$HOME/.local/state
+export XDG_CONFIG_HOME=$HOME/.config
+export XDG_CACHE_HOME=$HOME/.cache
+shift 2
+exec "$@"
+' sh "$home" "$base/outside" "$install"
+if ! grep -F "Refusing a path outside the home directory" "$base/err" >/dev/null; then
+    fail "outside path was not refused"
+fi
+test ! -e "$base/outside"
+test ! -e "$home/.local/bin/omapref"
+
+echo "case: ancestor symlink"
+fresh_home
+mkdir -p "$home/elsewhere" "$home/.local"
+printf 'keep\n' >"$home/elsewhere/omapref"
+ln -s "$home/elsewhere" "$home/.local/bin"
+expect_code 1 run_in "$home" "$install"
+if ! grep -F "Refusing to follow the symlink" "$base/err" >/dev/null; then
+    fail "ancestor symlink was not refused"
+fi
+test "$(cat "$home/elsewhere/omapref")" = "keep"
+test ! -e "$home/.local/share/applications/omapref.desktop"
+
+echo "case: destination symlink"
+fresh_home
+mkdir -p "$home/.local/bin" "$home/target"
+printf 'keep\n' >"$home/target/payload"
+ln -s "$home/target/payload" "$home/.local/bin/omapref"
+expect_code 1 run_in "$home" "$install"
+if ! grep -F "Refusing to follow the symlink" "$base/err" >/dev/null; then
+    fail "destination symlink was not refused"
+fi
+test "$(cat "$home/target/payload")" = "keep"
+test -L "$home/.local/bin/omapref"
+test ! -e "$home/.local/state/omapref/install.manifest"
+
+echo "case: destination directory"
+fresh_home
+mkdir -p "$home/.local/bin/omapref"
+expect_code 1 run_in "$home" "$install"
+if ! grep -F "Refusing to replace" "$base/err" >/dev/null; then
+    fail "directory destination was not refused"
+fi
+test -d "$home/.local/bin/omapref"
+test ! -e "$home/.local/share/applications/omapref.desktop"
+
+echo "case: install"
+fresh_home
+expect_code 0 run_in "$home" "$install"
+test -x "$home/.local/bin/omapref"
+test ! -L "$home/.local/bin/omapref"
+cmp -s "$ROOT/build/omapref" "$home/.local/bin/omapref"
+cmp -s "$ROOT/pkgbuild/omapref.desktop" "$home/.local/share/applications/omapref.desktop"
+cmp -s "$ROOT/pkgbuild/omapref.svg" "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+cmp -s "$ROOT/LICENSE" "$home/.local/share/licenses/omapref/LICENSE"
+test "$(stat -c %a "$home/.local/bin/omapref")" = "755"
+test "$(stat -c %a "$home/.local/share/applications/omapref.desktop")" = "644"
+manifest_paths_are "$home/.local/state/omapref/install.manifest" \
+    "$home/.local/bin/omapref" \
+    "$home/.local/share/applications/omapref.desktop" \
+    "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg" \
+    "$home/.local/share/licenses/omapref/LICENSE"
+
+echo "case: reinstall"
+expect_code 0 run_in "$home" "$install"
+cmp -s "$ROOT/build/omapref" "$home/.local/bin/omapref"
+
+echo "case: unknown record version"
+cp "$home/.local/state/omapref/install.manifest" "$base/manifest.good"
+sed -i '1s/omapref-install 1/omapref-install 2/' "$home/.local/state/omapref/install.manifest"
+expect_code 1 run_in "$home" "$uninstall"
+if ! grep -F "does not understand" "$base/err" >/dev/null; then
+    fail "unknown version was not refused"
+fi
+test -f "$home/.local/bin/omapref"
+test -f "$home/.local/share/applications/omapref.desktop"
+cp "$base/manifest.good" "$home/.local/state/omapref/install.manifest"
+
+echo "case: bad checksum"
+printf 'abcd  %s\n' "$home/.local/bin/omapref" >>"$home/.local/state/omapref/install.manifest"
+expect_code 1 run_in "$home" "$uninstall"
+if ! grep -F "bad checksum" "$base/err" >/dev/null; then
+    fail "bad checksum was not refused"
+fi
+test -f "$home/.local/bin/omapref"
+cp "$base/manifest.good" "$home/.local/state/omapref/install.manifest"
+
+echo "case: repeated file"
+bin_line=$(awk 'NR==2 { print; exit }' "$home/.local/state/omapref/install.manifest")
+printf '%s\n' "$bin_line" >>"$home/.local/state/omapref/install.manifest"
+expect_code 1 run_in "$home" "$uninstall"
+if ! grep -F "repeats a file" "$base/err" >/dev/null; then
+    fail "repeated file was not refused"
+fi
+test -f "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+cp "$base/manifest.good" "$home/.local/state/omapref/install.manifest"
+
+echo "case: path outside the record"
+outside=$base/sentinel
+printf 'do-not-delete\n' >"$outside"
+digest=$(sha256sum -- "$outside" | awk 'NR==1 { print $1; exit }')
+printf '%s  %s\n' "$digest" "$outside" >>"$home/.local/state/omapref/install.manifest"
+expect_code 1 run_in "$home" "$uninstall"
+if ! grep -F "Refusing an install record that names" "$base/err" >/dev/null; then
+    fail "outside record was not refused"
+fi
+test "$(cat "$outside")" = "do-not-delete"
+test -f "$home/.local/bin/omapref"
+test -f "$home/.local/share/applications/omapref.desktop"
+test -f "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+test -f "$home/.local/share/licenses/omapref/LICENSE"
+cp "$base/manifest.good" "$home/.local/state/omapref/install.manifest"
+
+echo "case: directory where the binary was"
+rm -f "$home/.local/bin/omapref"
+mkdir "$home/.local/bin/omapref"
+expect_code 1 run_in "$home" "$uninstall"
+if ! grep -F "Refusing to remove the directory" "$base/err" >/dev/null; then
+    fail "directory was not refused"
+fi
+test -d "$home/.local/bin/omapref"
+test -f "$home/.local/share/applications/omapref.desktop"
+test -f "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+test -f "$home/.local/share/licenses/omapref/LICENSE"
+rmdir "$home/.local/bin/omapref"
+cp "$ROOT/build/omapref" "$home/.local/bin/omapref"
+chmod 755 "$home/.local/bin/omapref"
+
+echo "case: symlink and a changed desktop file"
+rm -rf "$base/linked-tree"
+mkdir -p "$base/linked-tree/nested"
+printf 'keep\n' >"$base/linked-tree/nested/file"
+rm -f "$home/.local/bin/omapref"
+ln -s "$base/linked-tree" "$home/.local/bin/omapref"
+printf '\n# edited\n' >>"$home/.local/share/applications/omapref.desktop"
+expect_code 2 run_in "$home" "$uninstall"
+if ! grep -F "Left the symlink in place: $home/.local/bin/omapref" "$base/err" >/dev/null; then
+    fail "symlink was not kept by name"
+fi
+if grep -E 'ディレクトリです|Is a directory' "$base/err" >/dev/null; then
+    fail "checksum ran on a directory"
+fi
+if grep -Fx "Left a changed file in place: $home/.local/bin" "$base/err" >/dev/null; then
+    fail "directory was recorded as a changed file"
+fi
+test -L "$home/.local/bin/omapref"
+test -d "$base/linked-tree/nested"
+test "$(cat "$base/linked-tree/nested/file")" = "keep"
+test -f "$home/.local/share/applications/omapref.desktop"
+grep -F '# edited' "$home/.local/share/applications/omapref.desktop" >/dev/null
+test ! -e "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+test ! -e "$home/.local/share/licenses/omapref/LICENSE"
+manifest_paths_are "$home/.local/state/omapref/install.manifest" \
+    "$home/.local/bin/omapref" \
+    "$home/.local/share/applications/omapref.desktop"
+
+echo "case: ancestor replaced after install"
+fresh_home
+expect_code 0 run_in "$home" "$install"
+mv "$home/.local/bin" "$home/.local/bin.real"
+ln -s "$home/.local/bin.real" "$home/.local/bin"
+expect_code 1 run_in "$home" "$uninstall"
+if ! grep -F "Refusing to follow the symlink" "$base/err" >/dev/null; then
+    fail "replaced ancestor was not refused"
+fi
+test -f "$home/.local/bin.real/omapref"
+test -f "$home/.local/share/applications/omapref.desktop"
+
+echo "case: files without a record"
+fresh_home
+expect_code 0 run_in "$home" "$install"
+rm -f "$home/.local/state/omapref/install.manifest"
+expect_code 2 run_in "$home" "$uninstall"
+if ! grep -F "Left in place without an install record" "$base/err" >/dev/null; then
+    fail "unrecorded files were not left in place"
+fi
+test -f "$home/.local/bin/omapref"
+test -f "$home/.local/share/applications/omapref.desktop"
+test -f "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+test -f "$home/.local/share/licenses/omapref/LICENSE"
+
+echo "case: changed file"
+expect_code 0 run_in "$home" "$install"
+printf '\n# edited\n' >>"$home/.local/share/applications/omapref.desktop"
+expect_code 2 run_in "$home" "$uninstall"
+test ! -e "$home/.local/bin/omapref"
+test -f "$home/.local/share/applications/omapref.desktop"
+test ! -e "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+manifest_paths_are "$home/.local/state/omapref/install.manifest" \
+    "$home/.local/share/applications/omapref.desktop"
+expect_code 2 run_in "$home" "$uninstall"
+test -f "$home/.local/share/applications/omapref.desktop"
+
+echo "case: missing file"
+fresh_home
+expect_code 0 run_in "$home" "$install"
+rm -f "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+expect_code 0 run_in "$home" "$uninstall"
+if ! grep -F "Already absent:" "$base/out" >/dev/null; then
+    fail "missing file was not reported"
+fi
+test ! -e "$home/.local/bin/omapref"
+test ! -e "$home/.local/share/applications/omapref.desktop"
+test ! -e "$home/.local/share/licenses/omapref/LICENSE"
+test ! -e "$home/.local/state/omapref/install.manifest"
+
+echo "case: uninstall"
+fresh_home
+expect_code 0 run_in "$home" "$install"
+expect_code 0 run_in "$home" "$uninstall"
+if ! grep -F "Uninstalled OmaPref for this user." "$base/out" >/dev/null; then
+    fail "uninstall did not finish"
+fi
+test ! -e "$home/.local/bin/omapref"
+test ! -e "$home/.local/share/applications/omapref.desktop"
+test ! -e "$home/.local/share/icons/hicolor/scalable/apps/omapref.svg"
+test ! -e "$home/.local/share/licenses/omapref/LICENSE"
+test ! -e "$home/.local/state/omapref"
+test ! -e "$home/.local/share/licenses"
+test -d "$home/.local/bin"
+test -d "$home/.local/share/applications"
+expect_code 0 run_in "$home" "$uninstall"
+if ! grep -F "OmaPref is not installed for this user." "$base/out" >/dev/null; then
+    fail "second uninstall was not a no-op"
+fi
+
+assert_real_unchanged
+ok=1
+echo "ALL_OK"

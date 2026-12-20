@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+"$ROOT/bin/build"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/theme"
+language="${1:-ja}"
+page="${2:-appearance}"
+destination="${3:-$ROOT/images/omapref.png}"
+printf '%s\n' "$language" > "$work/language"
+
+QT_QPA_PLATFORM=offscreen \
+QT_FORCE_STDERR_LOGGING=1 \
+OMAPREF_FIXTURE="$ROOT/tests/fixture.json" \
+OMAPREF_LANGUAGE_FILE="$work/language" \
+OMAPREF_THEME_DIR="$work/theme" \
+OMAPREF_PAGE="$page" \
+OMAPREF_HEIGHT="${OMAPREF_HEIGHT:-1560}" \
+OMAPREF_GRAB="$destination" \
+"$ROOT/build/omapref" open

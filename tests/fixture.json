@@ -1,0 +1,76 @@
+{
+  "version": "4.5.0",
+  "values": {
+    "theme": "solitude",
+    "background": "North Harbor",
+    "font": "Example Mono",
+    "cjk": "default",
+    "textSize": "12",
+    "textGtk": "1.0",
+    "textPt": "9",
+    "barPosition": "top",
+    "barBackground": "opaque",
+    "barVisible": "on",
+    "clockFormat": "dddd HH:mm",
+    "clockVertical": "HH\n—\nmm",
+    "batteryPercent": "off",
+    "gaps": "on",
+    "corners": "theme",
+    "transparency": "transparent",
+    "singleRatio": "off",
+    "animations": "on",
+    "layout": "dwindle",
+    "dockPosition": "bottom",
+    "dockAutohide": "off",
+    "dockPins": "org.example.Files\norg.example.Browser",
+    "scale": "1",
+    "nightlight": "off",
+    "stayAwake": "off",
+    "screensaver": "on",
+    "idleScreensaver": "180",
+    "idleLock": "360",
+    "kbLayout": "us",
+    "consoleKeymap": "us",
+    "x11Layout": "us",
+    "terminal": "foot",
+    "browser": "firefox",
+    "editor": "helix",
+    "agent": "opencode",
+    "dictation": "voxtype",
+    "language": "en",
+    "sessionLocale": "en_US.UTF-8",
+    "systemLocale": "en_US.UTF-8",
+    "dns": "DHCP",
+    "power": "balanced",
+    "bluetooth": "off",
+    "notifications": "off",
+    "crashCapture": "on",
+    "suspendMenu": "on",
+    "fullscreen": "off",
+    "autoSleep": "off",
+    "hibernation": "off"
+  },
+  "present": {
+    "bluetooth": false,
+    "touchpad": false,
+    "touchscreen": false
+  },
+  "options": {
+    "theme": [
+      {"label": "Solitude", "value": "solitude"},
+      {"label": "Northwind", "value": "northwind"}
+    ],
+    "font": [
+      {"label": "Example Mono", "value": "Example Mono"},
+      {"label": "Paper Mono", "value": "Paper Mono"}
+    ],
+    "language": [
+      {"label": "English", "value": "en"},
+      {"label": "Dansk", "value": "da"},
+      {"label": "日本語", "value": "ja"}
+    ]
+  },
+  "monitorLines": [
+    {"name": "DP-1", "width": 2560, "height": 1440, "scale": 1, "focused": true}
+  ]
+}

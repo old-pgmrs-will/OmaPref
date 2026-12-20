@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omapref.display-off",
+  "name": "Display off on idle",
+  "version": "1.0.0",
+  "author": "omapref",
+  "description": "Turns the displays off after a set idle time, without starting the screensaver. Managed by OmaPref.",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}

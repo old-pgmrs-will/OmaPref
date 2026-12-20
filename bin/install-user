@@ -1,0 +1,74 @@
+#!/bin/sh
+# Build OmaPref and install it for this user under ~/.local.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck disable=SC1091
+. "$ROOT/bin/user-layout.sh"
+user_layout_init
+
+refuse_unsafe_dest() {
+    for dest in "$DEST_BIN" "$DEST_DESKTOP" "$DEST_ICON" "$DEST_LICENSE"; do
+        if [ -L "$dest" ]; then
+            echo "Refusing to follow the symlink $dest" >&2
+            exit 1
+        fi
+        if [ -e "$dest" ] && [ ! -f "$dest" ]; then
+            echo "Refusing to replace $dest" >&2
+            exit 1
+        fi
+    done
+}
+
+refuse_unsafe_dest
+"$ROOT/bin/build"
+
+binary=$ROOT/build/omapref
+desktop=$ROOT/pkgbuild/omapref.desktop
+icon=$ROOT/pkgbuild/omapref.svg
+license=$ROOT/LICENSE
+
+for source in "$binary" "$desktop" "$icon" "$license"; do
+    if [ -L "$source" ] || [ ! -f "$source" ]; then
+        echo "Missing build file: $source" >&2
+        exit 1
+    fi
+done
+
+for dest in "$DEST_BIN" "$DEST_DESKTOP" "$DEST_ICON" "$DEST_LICENSE" "$MANIFEST"; do
+    user_layout_refuse_symlink_ancestors "$dest" "$LOGICAL_HOME"
+done
+
+refuse_unsafe_dest
+
+install -Dm755 "$binary" "$DEST_BIN"
+install -Dm644 "$desktop" "$DEST_DESKTOP"
+install -Dm644 "$icon" "$DEST_ICON"
+install -Dm644 "$license" "$DEST_LICENSE"
+
+manifest_dir=$(dirname "$MANIFEST")
+mkdir -p "$manifest_dir"
+tmp=$(mktemp "$manifest_dir/.install.manifest.XXXXXX")
+cleanup() {
+    rm -f "$tmp"
+}
+trap cleanup EXIT
+
+{
+    printf '%s\n' 'omapref-install 1'
+    for dest in "$DEST_BIN" "$DEST_DESKTOP" "$DEST_ICON" "$DEST_LICENSE"; do
+        digest=$(user_layout_sha256 "$dest") || exit 1
+        printf '%s  %s\n' "$digest" "$dest"
+    done
+} >"$tmp"
+mv -f "$tmp" "$MANIFEST"
+trap - EXIT
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$DATA_HOME/applications"
+fi
+
+echo "Installed OmaPref for this user."
+echo "  $DEST_BIN"
+echo "  $DEST_DESKTOP"
+echo "  $DEST_ICON"
